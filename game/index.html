@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Double Take Bay — Spot the Difference</title>
+<style>
+  html,body{margin:0;padding:0;background:#14202e;height:100%;overflow:hidden;
+    font-family:"Trebuchet MS","Segoe UI",Verdana,sans-serif;}
+  #wrap{display:flex;align-items:center;justify-content:center;height:100vh;}
+  canvas{box-shadow:0 18px 60px rgba(0,0,0,.55);border-radius:14px;cursor:pointer;
+    max-width:98vw;max-height:98vh;background:#1b2c40;}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv" width="1280" height="720"></canvas></div>
+<script>
+"use strict";
+/* Double Take Bay: a spot-the-difference hunt across five painted postcards.
+   Two near-identical pictures sit side by side; click either one where they
+   differ. Every scene hides seven differences. Find them all before the
+   postcard timer runs out, spend hints wisely, and earn up to three stars. */
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const W = 1280, H = 720;
+const PANEL = { w: 580, h: 452, y: 168, lx: 36, rx: 664 };
+const INK = "#f4ead2", GOLD = "#ffc94d", CORAL = "#ff6b5e", TEAL = "#2ec4b6";
+
+/* ---------- tiny drawing helpers ---------- */
+function rr(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function circ(x, y, r, fill) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+}
+function tri(x1, y1, x2, y2, x3, y3, fill) {
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3);
+  ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+}
+function box(x, y, w, h, fill) { ctx.fillStyle = fill; ctx.fillRect(x, y, w, h); }
+function line(x1, y1, x2, y2, stroke, width) {
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+  ctx.strokeStyle = stroke; ctx.lineWidth = width || 3;
+  ctx.lineCap = "round"; ctx.stroke();
+}
+function label(text, x, y, size, fill, align, weight) {
+  ctx.fillStyle = fill || INK;
+  ctx.font = (weight || "700") + " " + size + "px 'Trebuchet MS',Verdana,sans-serif";
+  ctx.textAlign = align || "center"; ctx.textBaseline = "middle";
+  ctx.fillText(text, x, y);
+}
+function sky(top, bottom) {
+  const g = ctx.createLinearGradient(0, 0, 0, PANEL.h);
+  g.addColorStop(0, top); g.addColorStop(1, bottom);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, PANEL.w, PANEL.h);
+}
+function cloud(x, y, s, fill) {
+  ctx.fillStyle = fill || "rgba(255,255,255,.92)";
+  for (const [dx, dy, r] of [[0, 0, 26], [30, 6, 20], [-30, 8, 18], [8, -12, 20]]) {
+    ctx.beginPath(); ctx.arc(x + dx * s, y + dy * s, r * s, 0, Math.PI * 2); ctx.fill();
+  }
+}
+function bird(x, y, s, stroke) {
+  ctx.beginPath();
+  ctx.arc(x - 9 * s, y, 9 * s, Math.PI * 1.15, Math.PI * 1.95);
+  ctx.arc(x + 9 * s, y, 9 * s, Math.PI * 1.05, Math.PI * 1.85);
+  ctx.strokeStyle = stroke || "#33506b"; ctx.lineWidth = 2.6 * s;
+  ctx.lineCap = "round"; ctx.stroke();
+}
+function sun(x, y, r, fill) {
+  circ(x, y, r + 12, "rgba(255,214,110,.35)");
+  circ(x, y, r, fill || "#ffd66e");
+}
+function tree(x, y, s, leaf, trunk) {
+  box(x - 5 * s, y - 46 * s, 10 * s, 48 * s, trunk || "#7a4a2b");
+  circ(x, y - 78 * s, 34 * s, leaf);
+  circ(x - 26 * s, y - 56 * s, 24 * s, leaf);
+  circ(x + 26 * s, y - 56 * s, 24 * s, leaf);
+}
+function windowPane(x, y, w, h, lit) {
+  box(x, y, w, h, lit ? "#ffe9a3" : "#bfe3ef");
+  ctx.strokeStyle = "rgba(60,40,20,.55)"; ctx.lineWidth = 3;
+  ctx.strokeRect(x, y, w, h);
+  line(x + w / 2, y, x + w / 2, y + h, "rgba(60,40,20,.45)", 2);
+  line(x, y + h / 2, x + w, y + h / 2, "rgba(60,40,20,.45)", 2);
+}
+function flower(x, y, petal, center) {
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    circ(x + Math.cos(a) * 8, y + Math.sin(a) * 8, 7, petal);
+  }
+  circ(x, y, 5, center || "#ffd66e");
+}
+function cat(x, y, s, fur) {
+  ctx.fillStyle = fur;
+  ctx.beginPath(); ctx.ellipse(x, y, 26 * s, 15 * s, 0, 0, Math.PI * 2); ctx.fill();
+  circ(x + 24 * s, y - 12 * s, 13 * s, fur);
+  tri(x + 14 * s, y - 22 * s, x + 20 * s, y - 34 * s, x + 24 * s, y - 20 * s, fur);
+  tri(x + 26 * s, y - 22 * s, x + 34 * s, y - 32 * s, x + 36 * s, y - 18 * s, fur);
+  ctx.beginPath(); ctx.arc(x - 28 * s, y - 8 * s, 14 * s, Math.PI * .6, Math.PI * 1.5);
+  ctx.strokeStyle = fur; ctx.lineWidth = 6 * s; ctx.stroke();
+  circ(x + 28 * s, y - 14 * s, 2.2 * s, "#22303f");
+}
+/* ---------- the five postcards ----------
+   Each painter draws in panel space (580 x 452). The set `d` names the
+   differences switched on for the right-hand picture; the left picture is
+   painted with an empty set. Difference spots are listed per scene. */
+function paintHarbor(d) {
+  sky("#8fd0e8", "#e8f6f2");
+  sun(492, 74, 34);
+  cloud(110, 66, 1); cloud(300, 44, .7);
+  if (!d.has("cloud")) cloud(428, 128, .62);
+  bird(190, 96, 1); bird(238, 76, .8);
+  if (!d.has("bird")) bird(352, 104, .9);
+  box(0, 286, PANEL.w, 166, "#2e7fa8");
+  box(0, 286, PANEL.w, 10, "#57b6d9");
+  ctx.strokeStyle = "rgba(255,255,255,.5)"; ctx.lineWidth = 3;
+  for (let i = 0; i < 9; i++) {
+    ctx.beginPath();
+    ctx.arc(40 + i * 64, 330 + (i % 3) * 34, 20, Math.PI * .15, Math.PI * .85);
+    ctx.stroke();
+  }
+  /* lighthouse on its rock */
+  tri(452, 300, 560, 300, 506, 238, "#6b7c8c");
+  box(486, 150, 40, 96, "#f6f1e3");
+  box(486, 172, 40, 18, d.has("stripe") ? "#2ec4b6" : "#e2544a");
+  box(486, 206, 40, 18, "#e2544a");
+  tri(480, 152, 532, 152, 506, 116, "#33506b");
+  circ(506, 140, 9, d.has("lamp") ? "#8fa6b5" : "#ffe9a3");
+  /* fishing boat */
+  const hull = d.has("hull") ? "#7a4a2b" : "#c94f42";
+  tri(96, 356, 268, 356, 238, 392, hull); tri(96, 356, 126, 392, 238, 392, hull);
+  box(96, 348, 172, 10, "#8a5a34");
+  line(182, 348, 182, 236, "#6b4423", 6);
+  tri(190, 244, 190, 340, 252, 340, "#fdf6e0");
+  if (!d.has("sail")) tri(174, 252, 174, 340, 122, 340, "#f3e2b8");
+  tri(182, 236, 182, 254, 214, 245, d.has("flag") ? "#2ec4b6" : "#ffc94d");
+  circ(150, 372, 9, "#fdf6e0"); circ(196, 372, 9, "#fdf6e0");
+  if (!d.has("porthole")) circ(220, 372, 9, "#fdf6e0");
+  /* dock, crates, gull */
+  box(0, 404, 210, 14, "#8a5a34");
+  for (let i = 0; i < 5; i++) box(14 + i * 44, 404, 8, 48, "#6b4423");
+  box(28, 366, 38, 38, "#b07a45"); box(72, 378, 30, 26, "#96653a");
+  if (!d.has("crate")) box(40, 334, 30, 32, "#c08a52");
+  circ(150, 388, 13, "#ffffff");
+  circ(164, 378, 9, "#ffffff");
+  tri(172, 378, 186, 382, 172, 386, "#f2a541");
+  circ(166, 376, 2.4, "#22303f");
+  if (!d.has("buoy")) { circ(356, 398, 15, "#e2544a"); box(341, 392, 30, 9, "#fdf6e0"); }
+}
+function paintBakery(d) {
+  sky("#f7c98b", "#fdeeda");
+  sun(84, 70, 30, "#ffb35c");
+  cloud(300, 56, .8); cloud(492, 92, .65);
+  box(0, 372, PANEL.w, 80, "#9c8b78");
+  box(0, 372, PANEL.w, 8, "#c9b8a3");
+  for (let i = 0; i < 8; i++) box(20 + i * 72, 408, 40, 6, "#e8dcc8");
+  /* bakery building */
+  box(120, 150, 250, 226, "#f3e2c8");
+  tri(104, 152, 386, 152, 245, 84, "#b5563c");
+  box(226, 104, 38, 34, "#8a5a34");
+  if (!d.has("smoke")) { circ(245, 88, 11, "rgba(255,255,255,.85)"); circ(258, 70, 14, "rgba(255,255,255,.7)"); }
+  windowPane(146, 196, 52, 62, true);
+  windowPane(292, 196, 52, 62, !d.has("window"));
+  box(222, 276, 52, 100, d.has("door") ? "#2e7fa8" : "#7a4a2b");
+  circ(264, 328, 4, GOLD);
+  /* striped awning */
+  for (let i = 0; i < 7; i++) {
+    box(132 + i * 33, 262, 33, 22, i % 2 ? "#fdf6e0" : (d.has("awning") ? "#2ec4b6" : "#e2544a"));
+  }
+  rr(176, 158, 138, 34, 8); ctx.fillStyle = "#33506b"; ctx.fill();
+  label("BAKERY", 245, 176, 24, GOLD);
+  /* neighbouring house */
+  box(404, 196, 140, 180, "#d9e6dd");
+  tri(392, 198, 556, 198, 474, 138, "#5b7a68");
+  windowPane(428, 232, 40, 48, false);
+  if (!d.has("shutter")) { box(418, 232, 10, 48, "#5b7a68"); box(468, 232, 10, 48, "#5b7a68"); }
+  box(452, 308, 44, 68, "#5b7a68");
+  /* street props */
+  tree(64, 380, 1.05, "#5da05e");
+  if (!d.has("apples")) { circ(44, 292, 7, "#e2544a"); circ(82, 306, 7, "#e2544a"); circ(62, 322, 7, "#e2544a"); }
+  line(548, 376, 548, 252, "#33506b", 6);
+  circ(548, 240, 14, d.has("lamp") ? "#8fa6b5" : "#ffe9a3");
+  cat(330, 396, .9, d.has("cat") ? "#8a8f98" : "#e08a3c");
+  box(150, 398, 54, 10, "#8a5a34"); box(156, 408, 8, 22, "#6b4423"); box(190, 408, 8, 22, "#6b4423");
+  if (!d.has("bread")) { ctx.beginPath(); ctx.ellipse(177, 392, 20, 10, 0, 0, Math.PI * 2); ctx.fillStyle = "#d9a05b"; ctx.fill(); }
+  flower(420, 404, "#ff8fab"); flower(448, 416, "#c39bd3"); flower(396, 420, "#ffd66e", "#e2544a");
+}
+function paintGarden(d) {
+  sky("#a8dcf0", "#eef9e8");
+  sun(96, 72, 32);
+  cloud(300, 58, .85); cloud(500, 110, .6);
+  box(0, 300, PANEL.w, 152, "#79b96a");
+  box(0, 300, PANEL.w, 12, "#93cc82");
+  /* cottage */
+  box(330, 168, 190, 140, "#fdf3dd");
+  tri(314, 170, 536, 170, 425, 100, "#a85b3f");
+  box(478, 116, 30, 40, "#8a5a34");
+  windowPane(356, 206, 44, 50, true);
+  windowPane(452, 206, 44, 50, !d.has("window"));
+  box(404, 252, 46, 56, d.has("door") ? "#e2544a" : "#5b7a68");
+  circ(442, 282, 4, GOLD);
+  if (!d.has("wreath")) { ctx.beginPath(); ctx.arc(427, 268, 11, 0, Math.PI * 2); ctx.strokeStyle = "#3e7d44"; ctx.lineWidth = 6; ctx.stroke(); circ(427, 258, 4, "#e2544a"); }
+  /* big tree with swing */
+  tree(120, 330, 1.7, "#4e9a51");
+  if (!d.has("swing")) {
+    line(168, 238, 168, 318, "#6b4423", 3); line(204, 238, 204, 318, "#6b4423", 3);
+    box(158, 318, 56, 9, "#b07a45");
+  }
+  if (!d.has("birdhouse")) { box(52, 196, 30, 34, "#c94f42"); tri(46, 198, 88, 198, 67, 178, "#7a4a2b"); circ(67, 212, 7, "#33506b"); }
+  /* fence and path */
+  for (let i = 0; i < 7; i++) { box(250 + i * 46, 330, 9, 44, "#e8dcc8"); tri(250 + i * 46, 330, 259 + i * 46, 330, 254 + i * 46, 320, "#e8dcc8"); }
+  box(246, 344, 300, 7, "#d9c8ae");
+  tri(400, 452, 470, 452, 440, 372, "#e3d3ae"); tri(400, 452, 430, 372, 440, 372, "#e3d3ae");
+  /* pond, flowers, butterfly, watering can */
+  ctx.beginPath(); ctx.ellipse(120, 404, 86, 30, 0, 0, Math.PI * 2); ctx.fillStyle = "#7fc8dd"; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(96, 398, 40, 12, 0, 0, Math.PI * 2); ctx.fillStyle = "#a8dcf0"; ctx.fill();
+  if (!d.has("duck")) { ctx.beginPath(); ctx.ellipse(150, 396, 20, 12, 0, 0, Math.PI * 2); ctx.fillStyle = "#ffffff"; ctx.fill(); circ(168, 386, 9, "#ffffff"); tri(176, 386, 190, 390, 176, 394, "#f2a541"); }
+  flower(268, 402, "#ff8fab"); flower(300, 420, "#ffd66e", "#e2544a"); flower(516, 398, "#c39bd3");
+  if (!d.has("tulip")) flower(548, 424, "#e2544a", "#ffd66e");
+  if (!d.has("butterfly")) {
+    ctx.beginPath(); ctx.ellipse(238, 180, 13, 9, -.6, 0, Math.PI * 2); ctx.fillStyle = "#c39bd3"; ctx.fill();
+    ctx.beginPath(); ctx.ellipse(262, 180, 13, 9, .6, 0, Math.PI * 2); ctx.fillStyle = "#c39bd3"; ctx.fill();
+    box(247, 168, 5, 24, "#33506b");
+  }
+  box(486, 344, 34, 26, d.has("can") ? "#e2544a" : "#2e7fa8");
+  tri(486, 350, 462, 336, 486, 366, d.has("can") ? "#e2544a" : "#2e7fa8");
+  cat(300, 352, .8, "#4a4a55");
+}
+function paintMarket(d) {
+  sky("#2b2a55", "#6b4a7a");
+  circ(508, 66, 26, "#f6ead2"); circ(496, 58, 22, "#2b2a55");
+  for (let i = 0; i < 26; i++) circ(20 + (i * 83) % 540, 24 + (i * 47) % 130, 2.2, "rgba(255,244,214,.9)");
+  box(0, 380, PANEL.w, 72, "#4a3560");
+  box(0, 380, PANEL.w, 8, "#6b4a7a");
+  /* string lights */
+  ctx.beginPath(); ctx.moveTo(0, 96); ctx.quadraticCurveTo(290, 168, 580, 92);
+  ctx.strokeStyle = "rgba(20,16,40,.8)"; ctx.lineWidth = 3; ctx.stroke();
+  const bulbCols = ["#ffc94d", "#ff8fab", "#2ec4b6", "#ffd66e"];
+  for (let i = 0; i < 11; i++) {
+    const t = i / 10, x = t * 580, y = 96 + Math.sin(t * Math.PI) * 44 - t * 4;
+    circ(x, y + 10, 7, d.has("bulb") && i === 5 ? "#5a5470" : bulbCols[i % 4]);
+  }
+  /* stalls */
+  function stall(x, roof, body) {
+    box(x, 268, 150, 116, body);
+    for (let i = 0; i < 5; i++) tri(x - 8 + i * 34, 268, x + 26 + i * 34, 268, x + 9 + i * 34, 216, i % 2 ? "#fdf6e0" : roof);
+    box(x + 10, 330, 130, 12, "#6b4423");
+  }
+  stall(36, "#e2544a", "#7a4a5e");
+  stall(396, "#2e7fa8", "#4a5e7a");
+  /* fruit piles on the left stall */
+  const fruits = ["#f2a541", "#e2544a", "#ffd66e", "#93cc82"];
+  for (let r = 0; r < 3; r++) for (let i = 0; i < 4 - r; i++)
+    circ(74 + i * 26 + r * 13, 322 - r * 20, 12, fruits[(i + r) % 4]);
+  if (!d.has("melon")) { ctx.beginPath(); ctx.ellipse(150, 312, 24, 17, 0, 0, Math.PI * 2); ctx.fillStyle = "#3e7d44"; ctx.fill(); }
+  /* lanterns on the right stall */
+  for (let i = 0; i < 3; i++) {
+    const x = 436 + i * 44;
+    line(x, 268, x, 288, "#2b2a55", 3);
+    ctx.beginPath(); ctx.ellipse(x, 308, 15, 20, 0, 0, Math.PI * 2);
+    ctx.fillStyle = d.has("lantern") && i === 1 ? "#8fa6b5" : "#ffb35c"; ctx.fill();
+  }
+  /* centre arch sign */
+  box(238, 300, 12, 84, "#6b4423"); box(330, 300, 12, 84, "#6b4423");
+  rr(222, 246, 136, 44, 10); ctx.fillStyle = "#33506b"; ctx.fill();
+  label(d.has("sign") ? "BAZAAR" : "MARKET", 290, 269, 27, GOLD);
+  if (!d.has("bunting")) {
+    for (let i = 0; i < 6; i++) tri(238 + i * 18, 300, 256 + i * 18, 300, 247 + i * 18, 322, bulbCols[i % 4]);
+  }
+  /* shoppers and cat */
+  function shopper(x, coat, hat) {
+    circ(x, 330, 13, "#f2c49b");
+    tri(x - 16, 322, x + 16, 322, x, 296, hat);
+    rr(x - 15, 342, 30, 44, 9); ctx.fillStyle = coat; ctx.fill();
+  }
+  shopper(222, d.has("coat") ? "#2ec4b6" : "#c94f42", "#ffc94d");
+  shopper(362, "#5b7a68", "#e2544a");
+  if (!d.has("bag")) { box(196, 366, 22, 26, "#d9a05b"); line(200, 366, 207, 352, "#8a5a34", 3); line(214, 366, 207, 352, "#8a5a34", 3); }
+  cat(478, 404, .85, "#2e2a3a");
+  if (!d.has("barrel")) { box(84, 392, 36, 44, "#8a5a34"); box(84, 404, 36, 7, "#6b4423"); box(84, 422, 36, 7, "#6b4423"); }
+}
+function paintBalloon(d) {
+  sky("#ffd9a0", "#fff3dd");
+  sun(512, 70, 30, "#ffb35c");
+  cloud(110, 70, .9); cloud(330, 48, .65);
+  if (!d.has("cloud")) cloud(452, 140, .55);
+  bird(210, 110, .9); bird(258, 92, .7);
+  /* rolling meadow */
+  ctx.beginPath(); ctx.ellipse(90, 470, 330, 120, 0, Math.PI, Math.PI * 2); ctx.fillStyle = "#93cc82"; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(500, 480, 320, 130, 0, Math.PI, Math.PI * 2); ctx.fillStyle = "#79b96a"; ctx.fill();
+  box(0, 420, PANEL.w, 32, "#6aa85c");
+  tree(70, 400, 1.15, "#4e9a51");
+  tree(524, 404, .95, "#5da05e");
+  /* big balloon */
+  const bx = 240, by = 150;
+  const stripes = ["#e2544a", "#ffc94d", d.has("stripe") ? "#c39bd3" : "#2ec4b6", "#f6f1e3", "#e2544a"];
+  for (let i = 0; i < 5; i++) {
+    ctx.beginPath();
+    ctx.ellipse(bx, by, 86 - Math.abs(i - 2) * 26, 96, 0, 0, Math.PI * 2);
+    ctx.fillStyle = stripes[i]; ctx.fill();
+  }
+  ctx.beginPath(); ctx.ellipse(bx, by, 86, 96, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(90,50,30,.35)"; ctx.lineWidth = 3; ctx.stroke();
+  line(bx - 44, by + 78, bx - 24, by + 128, "#6b4423", 3);
+  line(bx + 44, by + 78, bx + 24, by + 128, "#6b4423", 3);
+  box(bx - 28, by + 128, 56, 36, "#b07a45");
+  box(bx - 28, by + 140, 56, 7, "#8a5a34");
+  if (!d.has("pilot")) { circ(bx, by + 118, 13, "#f2c49b"); tri(bx - 16, by + 112, bx + 16, by + 112, bx, by + 92, "#33506b"); }
+  if (!d.has("flag")) tri(bx + 28, by + 128, bx + 28, by + 146, bx + 54, by + 137, "#e2544a");
+  /* small balloon */
+  const sx = 452, sy = 238;
+  ctx.beginPath(); ctx.ellipse(sx, sy, 40, 46, 0, 0, Math.PI * 2);
+  ctx.fillStyle = d.has("small") ? "#5b7a68" : "#c39bd3"; ctx.fill();
+  ctx.beginPath(); ctx.ellipse(sx, sy, 17, 46, 0, 0, Math.PI * 2); ctx.fillStyle = "#fdf6e0"; ctx.fill();
+  line(sx - 20, sy + 38, sx - 12, sy + 62, "#6b4423", 2.5);
+  line(sx + 20, sy + 38, sx + 12, sy + 62, "#6b4423", 2.5);
+  box(sx - 14, sy + 62, 28, 20, "#96653a");
+  /* picnic below */
+  box(150, 404, 120, 12, d.has("blanket") ? "#2e7fa8" : "#e2544a");
+  for (let i = 0; i < 4; i++) box(150 + i * 30, 404, 15, 12, "rgba(253,246,224,.85)");
+  if (!d.has("basket")) { box(196, 378, 40, 26, "#b07a45"); ctx.beginPath(); ctx.arc(216, 378, 18, Math.PI, Math.PI * 2); ctx.strokeStyle = "#8a5a34"; ctx.lineWidth = 5; ctx.stroke(); }
+  flower(330, 420, "#ff8fab"); flower(362, 432, "#ffd66e", "#e2544a"); flower(116, 434, "#c39bd3");
+  if (!d.has("kite")) {
+    tri(96, 210, 124, 238, 96, 266, "#ffc94d"); tri(96, 210, 68, 238, 96, 266, "#ff8fab");
+    ctx.beginPath(); ctx.moveTo(96, 266); ctx.quadraticCurveTo(120, 310, 104, 352);
+    ctx.strokeStyle = "#33506b"; ctx.lineWidth = 2.5; ctx.stroke();
+  }
+}
+const SCENES = [
+  { name: "Harbor Dawn", paint: paintHarbor, time: 150, spots: [
+    ["cloud", 428, 128, 40], ["stripe", 506, 181, 34], ["sail", 148, 296, 40],
+    ["flag", 198, 245, 30], ["porthole", 220, 372, 28], ["crate", 55, 350, 36],
+    ["buoy", 356, 398, 34]] },
+  { name: "Bakery Row", paint: paintBakery, time: 140, spots: [
+    ["smoke", 250, 80, 36], ["window", 318, 227, 40], ["door", 248, 326, 42],
+    ["awning", 245, 273, 44], ["apples", 62, 306, 40], ["lamp", 548, 240, 32],
+    ["bread", 177, 392, 34]] },
+  { name: "Garden Cottage", paint: paintGarden, time: 130, spots: [
+    ["window", 474, 231, 40], ["swing", 186, 300, 44], ["birdhouse", 67, 205, 36],
+    ["duck", 155, 392, 40], ["tulip", 548, 424, 32], ["butterfly", 250, 180, 38],
+    ["can", 490, 355, 40]] },
+  { name: "Night Market", paint: paintMarket, time: 120, spots: [
+    ["bulb", 290, 150, 34], ["melon", 150, 312, 38], ["lantern", 480, 308, 38],
+    ["sign", 290, 269, 52], ["bunting", 290, 310, 44], ["coat", 222, 364, 40],
+    ["barrel", 102, 414, 40]] },
+  { name: "Balloon Meadow", paint: paintBalloon, time: 110, spots: [
+    ["cloud", 452, 140, 40], ["stripe", 240, 150, 52], ["pilot", 240, 268, 40],
+    ["flag", 268, 290, 34], ["small", 452, 238, 48], ["blanket", 210, 410, 52],
+    ["kite", 96, 238, 44]] },
+];
+/* ---------- game state ---------- */
+const game = {
+  mode: "title", scene: 0, found: new Set(), hints: 3, mistakes: 0,
+  score: 0, streak: 0, timeLeft: 0, lastTick: 0, hintSpot: null,
+  hintUntil: 0, flash: null, stars: [0, 0, 0, 0, 0], ring: { x: 290, y: 226, side: 0 },
+  message: "", messageUntil: 0, paused: false,
+};
+let audioCtx = null;
+function beep(freq, dur, type, gain) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = type || "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(gain || .12, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, audioCtx.currentTime + dur);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + dur);
+  } catch (e) { /* sound is a garnish, never a blocker */ }
+}
+function chime(good) {
+  if (good) { beep(880, .16); setTimeout(() => beep(1318, .22), 90); }
+  else beep(180, .25, "sawtooth", .06);
+}
+function startScene(i) {
+  game.scene = i; game.mode = "play"; game.paused = false;
+  game.found = new Set(); game.hints = 3; game.mistakes = 0; game.streak = 0;
+  game.timeLeft = SCENES[i].time; game.hintSpot = null; game.flash = null;
+  game.ring = { x: 290, y: 226, side: 0 };
+  say(SCENES[i].name + " — find 7 differences!", 2600);
+}
+function say(text, ms) { game.message = text; game.messageUntil = performance.now() + ms; }
+function remaining() { return SCENES[game.scene].spots.length - game.found.size; }
+function guess(px, py) {
+  if (game.mode !== "play" || game.paused) return;
+  const spots = SCENES[game.scene].spots;
+  for (const [id, x, y, r] of spots) {
+    if (!game.found.has(id) && Math.hypot(px - x, py - y) <= r) {
+      game.found.add(id); game.streak++;
+      const gained = 100 + game.streak * 15;
+      game.score += gained;
+      game.flash = { x, y, r, good: true, until: performance.now() + 650 };
+      chime(true);
+      if (remaining() === 0) finishScene();
+      else say("Found it! +" + gained + "  ·  " + remaining() + " to go", 1600);
+      return;
+    }
+  }
+  game.mistakes++; game.streak = 0; game.timeLeft = Math.max(0, game.timeLeft - 5);
+  game.flash = { x: px, y: py, r: 30, good: false, until: performance.now() + 650 };
+  chime(false);
+  say("Not there — minus 5 seconds", 1500);
+}
+function finishScene() {
+  const used = SCENES[game.scene].time - game.timeLeft;
+  const stars = game.mistakes === 0 && used < SCENES[game.scene].time * .6 ? 3
+    : game.mistakes <= 3 ? 2 : 1;
+  game.stars[game.scene] = Math.max(game.stars[game.scene], stars);
+  game.score += Math.round(game.timeLeft) * 5;
+  game.mode = "win"; chime(true);
+  setTimeout(() => chime(true), 220);
+}
+function useHint() {
+  if (game.mode !== "play" || game.hints <= 0) return;
+  const left = SCENES[game.scene].spots.filter(([id]) => !game.found.has(id));
+  if (!left.length) return;
+  const pick = left[Math.floor(Math.random() * left.length)];
+  game.hints--; game.score = Math.max(0, game.score - 40);
+  game.hintSpot = pick; game.hintUntil = performance.now() + 2400;
+  say("Hint: look inside the pulsing ring", 2000);
+  beep(660, .18, "triangle");
+}
+/* ---------- rendering ---------- */
+function drawPanel(side) {
+  const x0 = side === 0 ? PANEL.lx : PANEL.rx;
+  ctx.save();
+  rr(x0 - 8, PANEL.y - 8, PANEL.w + 16, PANEL.h + 16, 18);
+  ctx.fillStyle = "#fdf6e0"; ctx.fill();
+  ctx.beginPath(); ctx.rect(x0, PANEL.y, PANEL.w, PANEL.h); ctx.clip();
+  ctx.translate(x0, PANEL.y);
+  const d = side === 0 ? new Set()
+    : new Set(SCENES[game.scene].spots.map(([id]) => id));
+  SCENES[game.scene].paint(d);
+  /* markers on every difference already found */
+  for (const [id, x, y, r] of SCENES[game.scene].spots) {
+    if (!game.found.has(id)) continue;
+    ctx.beginPath(); ctx.arc(x, y, r * .82, 0, Math.PI * 2);
+    ctx.strokeStyle = CORAL; ctx.lineWidth = 6; ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, r * .82, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 2; ctx.stroke();
+    circ(x + r * .58, y - r * .58, 13, TEAL);
+    label("✓", x + r * .58, y - r * .57, 17, "#ffffff");
+  }
+  const now = performance.now();
+  if (game.hintSpot && now < game.hintUntil) {
+    const [, hx, hy, hr] = game.hintSpot;
+    const pulse = hr + Math.sin(now / 130) * 7;
+    ctx.beginPath(); ctx.arc(hx, hy, pulse, 0, Math.PI * 2);
+    ctx.strokeStyle = GOLD; ctx.lineWidth = 5;
+    ctx.setLineDash([12, 9]); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (game.flash && now < game.flash.until && game.flashSide === side) {
+    ctx.beginPath(); ctx.arc(game.flash.x, game.flash.y, game.flash.r, 0, Math.PI * 2);
+    ctx.strokeStyle = game.flash.good ? TEAL : CORAL; ctx.lineWidth = 7; ctx.stroke();
+    if (!game.flash.good) label("✕", game.flash.x, game.flash.y, 34, CORAL);
+  }
+  if (game.mode === "play" && game.ring.side === side) {
+    ctx.beginPath(); ctx.arc(game.ring.x, game.ring.y, 30, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,201,77,.95)"; ctx.lineWidth = 4; ctx.stroke();
+    circ(game.ring.x, game.ring.y, 4, GOLD);
+  }
+  ctx.restore();
+}
+function drawHud() {
+  box(0, 0, W, H, "#1b2c40");
+  const g = ctx.createLinearGradient(0, 0, 0, 150);
+  g.addColorStop(0, "#243a55"); g.addColorStop(1, "#1b2c40");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, 150);
+  label("DOUBLE TAKE BAY", 36, 42, 34, GOLD, "left");
+  label(SCENES[game.scene].name + "  ·  Postcard " + (game.scene + 1) + " of 5",
+    36, 82, 20, INK, "left", "600");
+  /* the big remaining counter the whole game turns on */
+  rr(424, 18, 432, 104, 18); ctx.fillStyle = "#12202f"; ctx.fill();
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 3; ctx.stroke();
+  label(remaining() + (remaining() === 1 ? " DIFFERENCE" : " DIFFERENCES") + " LEFT",
+    640, 58, 33, "#ffffff");
+  for (let i = 0; i < 7; i++) {
+    circ(556 + i * 28, 98, 9, i < game.found.size ? TEAL : "#3d5a76");
+    if (i < game.found.size) label("✓", 556 + i * 28, 98, 12, "#ffffff");
+  }
+  const mins = Math.floor(game.timeLeft / 60), secs = Math.floor(game.timeLeft % 60);
+  label("TIME " + mins + ":" + String(secs).padStart(2, "0"), 892, 46, 32,
+    game.timeLeft < 20 ? CORAL : INK, "left");
+  label("Score " + game.score, 892, 84, 21, INK, "left", "600");
+  label("Hints " + game.hints + "   (H)", 892, 114, 19, "#bcd3e8", "left", "600");
+  label("Mistakes " + game.mistakes, 1090, 114, 19, "#bcd3e8", "left", "600");
+  if (performance.now() < game.messageUntil)
+    label(game.message, 640, 668, 25, GOLD);
+  else
+    label("Click either picture where they differ · Arrows/WASD move the ring · Enter guesses · P pauses",
+      640, 668, 19, "#9db8d2", "center", "600");
+  label("ORIGINAL", PANEL.lx + PANEL.w / 2, 646, 17, "#9db8d2");
+  label("SPOT THE CHANGES", PANEL.rx + PANEL.w / 2, 646, 17, "#9db8d2");
+}
+function drawTitle() {
+  game.scene = 0;
+  game.found = new Set(["sail", "crate", "stripe"]);
+  drawHud(); drawPanel(0); drawPanel(1);
+  rr(340, 196, 600, 330, 24); ctx.fillStyle = "rgba(16,30,46,.93)"; ctx.fill();
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 3; ctx.stroke();
+  label("DOUBLE TAKE BAY", 640, 256, 52, GOLD);
+  label("Two postcards. Seven sneaky changes in each.", 640, 306, 23, INK, "center", "600");
+  label("Click either picture where they differ.", 640, 340, 21, "#bcd3e8", "center", "600");
+  label("Wrong clicks cost 5 seconds. Hints cost 40 points.", 640, 370, 21, "#bcd3e8", "center", "600");
+  rr(500, 404, 280, 62, 16); ctx.fillStyle = CORAL; ctx.fill();
+  label("START THE HUNT", 640, 436, 27, "#ffffff");
+  label("or press 1–5 to pick a postcard", 640, 496, 18, "#9db8d2", "center", "600");
+}
+function drawWin() {
+  drawHud(); drawPanel(0); drawPanel(1);
+  rr(360, 210, 560, 300, 24); ctx.fillStyle = "rgba(16,30,46,.94)"; ctx.fill();
+  ctx.strokeStyle = TEAL; ctx.lineWidth = 3; ctx.stroke();
+  label("POSTCARD COMPLETE!", 640, 268, 40, TEAL);
+  const stars = game.stars[game.scene];
+  label("★★★".slice(0, stars) + "☆☆☆".slice(0, 3 - stars), 640, 326, 54, GOLD);
+  label(SCENES[game.scene].name + " solved with " + game.mistakes +
+    (game.mistakes === 1 ? " mistake" : " mistakes"), 640, 378, 22, INK, "center", "600");
+  label("Score " + game.score, 640, 412, 24, GOLD);
+  rr(490, 440, 300, 54, 14); ctx.fillStyle = CORAL; ctx.fill();
+  label(game.scene < 4 ? "NEXT POSTCARD" : "PLAY AGAIN", 640, 468, 24, "#ffffff");
+}
+function drawPaused() {
+  drawHud(); drawPanel(0); drawPanel(1);
+  rr(440, 270, 400, 170, 22); ctx.fillStyle = "rgba(16,30,46,.94)"; ctx.fill();
+  label("PAUSED", 640, 330, 44, GOLD);
+  label("Press P to keep hunting", 640, 386, 21, INK, "center", "600");
+}
+function frame(now) {
+  if (game.mode === "play" && !game.paused) {
+    const dt = Math.min(.1, (now - game.lastTick) / 1000 || 0);
+    game.timeLeft -= dt;
+    if (game.timeLeft <= 0) {
+      game.timeLeft = 0; game.mode = "win";
+      say("Time! The postcard keeps its secrets.", 4000);
+    }
+  }
+  game.lastTick = now;
+  if (game.mode === "title") drawTitle();
+  else if (game.mode === "win") drawWin();
+  else if (game.paused) drawPaused();
+  else { drawHud(); drawPanel(0); drawPanel(1); }
+  requestAnimationFrame(frame);
+}
+/* ---------- input: mouse and keyboard ---------- */
+function canvasPoint(ev) {
+  const r = cv.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) * W / r.width, y: (ev.clientY - r.top) * H / r.height };
+}
+cv.addEventListener("click", (ev) => {
+  const p = canvasPoint(ev);
+  if (game.mode === "title") { startScene(0); return; }
+  if (game.mode === "win") { startScene(game.scene < 4 ? game.scene + 1 : 0); return; }
+  for (let side = 0; side < 2; side++) {
+    const x0 = side === 0 ? PANEL.lx : PANEL.rx;
+    if (p.x >= x0 && p.x <= x0 + PANEL.w && p.y >= PANEL.y && p.y <= PANEL.y + PANEL.h) {
+      game.flashSide = side;
+      game.ring = { x: p.x - x0, y: p.y - PANEL.y, side };
+      guess(p.x - x0, p.y - PANEL.y);
+      return;
+    }
+  }
+});
+window.addEventListener("keydown", (ev) => {
+  const k = ev.key.toLowerCase();
+  if (game.mode === "title") {
+    if (k >= "1" && k <= "5") startScene(Number(k) - 1);
+    else if (k === "enter" || k === " ") startScene(0);
+    return;
+  }
+  if (game.mode === "win") {
+    if (k === "enter" || k === " ") startScene(game.scene < 4 ? game.scene + 1 : 0);
+    return;
+  }
+  const step = ev.shiftKey ? 42 : 16;
+  if (k === "arrowleft" || k === "a") game.ring.x = Math.max(8, game.ring.x - step);
+  else if (k === "arrowright" || k === "d") game.ring.x = Math.min(PANEL.w - 8, game.ring.x + step);
+  else if (k === "arrowup" || k === "w") game.ring.y = Math.max(8, game.ring.y - step);
+  else if (k === "arrowdown" || k === "s") game.ring.y = Math.min(PANEL.h - 8, game.ring.y + step);
+  else if (k === "q" || k === "e" || k === "tab") { game.ring.side = 1 - game.ring.side; ev.preventDefault(); }
+  else if (k === "enter" || k === " ") { game.flashSide = game.ring.side; guess(game.ring.x, game.ring.y); }
+  else if (k === "h") useHint();
+  else if (k === "p") game.paused = !game.paused;
+  else if (k === "r") startScene(game.scene);
+});
+/* Screenshot poses (?shot=cover|play|win): real game states, posed for the
+   camera so the cover shows markers found, several unfound, and the counter. */
+(function pose() {
+  const q = new URLSearchParams(location.search);
+  const shot = q.get("shot");
+  if (!shot) return;
+  const scene = Math.min(4, Math.max(0, Number(q.get("scene") || 0)));
+  startScene(scene);
+  const ids = SCENES[scene].spots.map(([id]) => id);
+  if (shot === "cover" || shot === "play") {
+    game.found = new Set(ids.slice(0, 3));
+    game.score = 385; game.mistakes = 1; game.timeLeft = SCENES[scene].time - 38;
+    game.ring = { x: 430, y: 300, side: 1 };
+    say("Found it! +145  ·  4 to go", 60000);
+  } else if (shot === "win") {
+    game.found = new Set(ids); game.score = 1240; game.mistakes = 1;
+    game.timeLeft = 64; game.stars[scene] = 3; game.mode = "win";
+  }
+})();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
